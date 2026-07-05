@@ -1,0 +1,56 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  namespace: ai-task-platform
+  labels: { app: worker }
+spec:
+  replicas: 3
+  selector:
+    matchLabels: { app: worker }
+  template:
+    metadata:
+      labels: { app: worker }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: worker
+          image: REGISTRY/ai-task-worker:latest
+          envFrom:
+            - configMapRef: { name: app-config }
+          env:
+            - name: WORKER_ID
+              valueFrom:
+                fieldRef: { fieldPath: metadata.name }
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          # No HTTP server in the worker, so liveness/readiness are done via
+          # an exec probe checking the heartbeat file the worker touches on
+          # every poll cycle (see worker.py: touch_heartbeat()).
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - "find /tmp/worker_heartbeat -mmin -1 | grep -q ."
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            failureThreshold: 3
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - "test -f /tmp/worker_heartbeat"
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
